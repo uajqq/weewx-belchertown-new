@@ -8147,7 +8147,13 @@ class getData(SearchList):
             if extras_dict["earthquake_server"] == "USGS":
                 earthquake_url = f"http://earthquake.usgs.gov/fdsnws/event/1/query?limit=1&lat={latitude}&lon={longitude}&maxradiuskm={earthquake_maxradiuskm}&format=geojson&nodata=204&minmagnitude={earthquake_minmag}"
             elif extras_dict["earthquake_server"] == "GeoNet":
-                earthquake_url = f"https://api.geonet.org.nz/fdsnws/event/1/query?latitude={latitude}&longitude={longitude}&maxradiuskm={earthquake_maxradiuskm}&minmagnitude={earthquake_minmag}&format=geojson&limit=1&orderby=time"
+                # GeoNet's FDSN event service cannot answer this query. It has
+                # no "limit" parameter and speaks QuakeML XML rather than
+                # GeoJSON, so an unbounded radius search returns HTTP 413 once
+                # it matches more than 10,000 events. Use GeoNet's own quake
+                # API instead, which returns recent events as GeoJSON, newest
+                # first. Radius and magnitude are filtered below.
+                earthquake_url = "https://api.geonet.org.nz/quake?MMI=-1"
             elif extras_dict["earthquake_server"] == "EMSC":
                 # EMSC supports a native circle query; convert km radius to degrees (1 deg ≈ 111.1 km)
                 maxradius_deg = float(earthquake_maxradiuskm) / 111.1
@@ -8268,28 +8274,92 @@ class getData(SearchList):
                     eqplace = eqdata["features"][0]["properties"]["flynn_region"].title()
                     eqmag = format(eqdata["features"][0]["properties"]["mag"], ".1f")
                 elif extras_dict["earthquake_server"] == "GeoNet":
-                    eqtime = eqdata["features"][0]["properties"]["time"] / 1000
+                    # The quake API returns every recent New Zealand event, so
+                    # apply the configured radius and minimum magnitude here.
+                    # Features arrive newest first, so the first match is the
+                    # most recent one.
+                    # An optional northern boundary, so the card can be
+                    # held to one part of the country. Latitudes here are
+                    # negative, so a feature north of the limit compares
+                    # greater than it.
+                    eq_max_latitude = str(
+                        extras_dict.get("earthquake_max_latitude", "")
+                    ).strip()
+                    eq_max_latitude = (
+                        float(eq_max_latitude) if eq_max_latitude else None
+                    )
+                    eq_matches = []
+                    for eq_feature in eqdata.get("features", []):
+                        eq_props = eq_feature.get("properties", {})
+                        if eq_props.get("quality") == "deleted":
+                            continue
+                        eq_coords = eq_feature.get("geometry", {}).get(
+                            "coordinates", []
+                        )
+                        if len(eq_coords) < 2 or eq_props.get("magnitude") is None:
+                            continue
+                        if float(eq_props["magnitude"]) < float(earthquake_minmag):
+                            continue
+                        if (
+                            eq_max_latitude is not None
+                            and float(eq_coords[1]) > eq_max_latitude
+                        ):
+                            continue
+                        eq_km = self.get_gps_distance(
+                            (float(latitude), float(longitude)),
+                            (float(eq_coords[1]), float(eq_coords[0])),
+                            "km",
+                        )[0]
+                        if eq_km <= float(earthquake_maxradiuskm):
+                            eq_matches.append(eq_feature)
+                    if not eq_matches:
+                        log.info(
+                            "New Belchertown: no GeoNet earthquake of magnitude "
+                            f"{earthquake_minmag} or greater within "
+                            f"{earthquake_maxradiuskm} km"
+                            + (
+                                f" south of latitude {eq_max_latitude}."
+                                if eq_max_latitude is not None
+                                else "."
+                            )
+                        )
+                        raise ValueError("No matching GeoNet earthquake")
+                    # Keep only the winner so the shared code below, which
+                    # reads features[0], picks up the same event.
+                    eqdata["features"] = eq_matches[:1]
+                    eq_props = eqdata["features"][0]["properties"]
+                    try:
+                        eqtime = datetime.datetime.strptime(
+                            eq_props["time"], "%Y-%m-%dT%H:%M:%S.%fZ"
+                        )
+                    except ValueError:
+                        eqtime = datetime.datetime.strptime(
+                            eq_props["time"], "%Y-%m-%dT%H:%M:%SZ"
+                        )
+                    eqtime = int(
+                        (eqtime - datetime.datetime(1970, 1, 1)).total_seconds()
+                    )
                     equrl = (
                         "https://www.geonet.org.nz/earthquake/"
-                        + eqdata["features"][0]["id"].split("/")[-1]
+                        + eq_props["publicID"]
                     )
-                    if distance_unit == "km":
-                        eqplace = eqdata["features"][0]["properties"]["place"]
-                    else:  # assume miles
+                    eqplace = eq_props["locality"]
+                    if distance_unit != "km":
                         try:
                             eqmatched = match(
                                 r"(?P<distance>[0-9]*\.?[0-9]+) km(?P<rest>.*)$",
-                                eqdata["features"][0]["properties"]["place"],
+                                eq_props["locality"],
                             )
-                            eqdist_km = eqmatched.group("distance")
-                            eqdist_miles = round(float(eqdist_km) / 1.609, 1)
+                            eqdist_miles = round(
+                                float(eqmatched.group("distance")) / 1.609, 1
+                            )
                             eqplace = (
                                 str(eqdist_miles) + " miles" + eqmatched.group("rest")
                             )
                         except Exception:
-                            eqplace = eqdata["features"][0]["properties"]["place"]
+                            eqplace = eq_props["locality"]
                     eqmag = locale.format_string(
-                        "%g", float(eqdata["features"][0]["properties"]["mag"])
+                        "%g", round(float(eq_props["magnitude"]), 1)
                     )
                 eqlat = str(
                     round(eqdata["features"][0]["geometry"]["coordinates"][1], 4)
