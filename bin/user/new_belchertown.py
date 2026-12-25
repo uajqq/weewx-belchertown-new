@@ -8291,6 +8291,8 @@ class getData(SearchList):
                     eq_matches = []
                     for eq_feature in eqdata.get("features", []):
                         eq_props = eq_feature.get("properties", {})
+                        if eq_props.get("quality") == "deleted":
+                            continue
                         eq_coords = eq_feature.get("geometry", {}).get(
                             "coordinates", []
                         )
