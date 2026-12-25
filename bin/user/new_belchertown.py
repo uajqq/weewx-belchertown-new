@@ -55,7 +55,7 @@ if weewx.__version__ < "5":
 
 log = logging.getLogger(__name__)
 
-VERSION = "2.1.1"
+VERSION = "2.2"
 
 # Print version in syslog for easier troubleshooting
 log.info("version %s", VERSION)
@@ -140,7 +140,7 @@ HTTP_HEADERS = {
     },
     "METEOALARM": {
         "User-Agent": "weewx-belchertown-new/meteoalarm",
-        "Accept": "application/atom+xml, application/xml, text/xml",
+        "Accept": "application/atom+xml, application/xml, text/xml, */*",
         "Connection": "keep-alive",
     },
 }
@@ -821,11 +821,11 @@ def _normalize_aqi_scale(aqi_scale):
         return scale_key
 
     log.warning(
-        "Invalid aqi_scale '%s'. Valid values are: %s. Falling back to 'us'.",
+        "Invalid aqi_scale '%s'. Valid values are: %s. Falling back to 'auto'.",
         aqi_scale,
         ", ".join(VALID_AQI_SCALES),
     )
-    return "us"
+    return "auto"
 
 
 def _aqi_scale_from_meteoalarm_country(country_slug):
@@ -846,7 +846,7 @@ def _auto_aqi_scale(timezone_value, extras_dict=None):
     ):
         resolved_scale = _aqi_scale_from_meteoalarm_country(country_slug)
         if resolved_scale:
-            log.info(
+            log.debug(
                 "AQI scale auto-selected '%s' from alert location '%s'.",
                 resolved_scale,
                 country_slug,
@@ -855,31 +855,65 @@ def _auto_aqi_scale(timezone_value, extras_dict=None):
 
     forecast_place = str(extras_dict.get("forecast_place", "")).strip().upper()
     if forecast_place.rsplit(",", 1)[-1].strip() in ("CA", "CANADA"):
-        log.info("AQI scale auto-selected 'canada' from forecast location '%s'.", forecast_place)
+        log.debug("AQI scale auto-selected 'canada' from forecast location '%s'.", forecast_place)
         return "canada"
     if forecast_place.rsplit(",", 1)[-1].strip() in ("GB", "UK"):
-        log.info("AQI scale auto-selected 'uk' from forecast location '%s'.", forecast_place)
+        log.debug("AQI scale auto-selected 'uk' from forecast location '%s'.", forecast_place)
         return "uk"
+    forecast_country = forecast_place.rsplit(",", 1)[-1].strip()
+    if forecast_country in METEOALARM_COUNTRY_SLUG_BY_CODE:
+        resolved_scale = _aqi_scale_from_meteoalarm_country(
+            METEOALARM_COUNTRY_SLUG_BY_CODE[forecast_country]
+        )
+        if resolved_scale:
+            log.debug(
+                "AQI scale auto-selected '%s' from forecast location '%s'.",
+                resolved_scale, forecast_place,
+            )
+            return resolved_scale
 
     timezone_values = _config_list_values(timezone_value)
+    if not timezone_values:
+        timezone_values = _system_timezone_values()
     timezone_key = timezone_values[0].lower() if timezone_values else ""
     if timezone_key in CANADIAN_TIMEZONES:
-        log.info("AQI scale auto-selected 'canada' from station timezone '%s'.", timezone_key)
+        log.debug("AQI scale auto-selected 'canada' from location timezone '%s'.", timezone_key)
         return "canada"
-    if timezone_key == "europe/london":
-        log.info("AQI scale auto-selected 'uk' from station timezone '%s'.", timezone_key)
+    if timezone_key in ("europe/london", "gmt", "bst"):
+        log.debug("AQI scale auto-selected 'uk' from location timezone '%s'.", timezone_key)
         return "uk"
-    if _meteoalarm_country_slug_from_timezone(timezone_value):
-        log.info("AQI scale auto-selected 'european' from station timezone '%s'.", timezone_key)
+    if (
+        timezone_key.startswith("europe/")
+        or timezone_key in ("cet", "cest", "eet", "eest", "wet", "west")
+        or _meteoalarm_country_slug_from_timezone(timezone_key)
+    ):
+        log.debug("AQI scale auto-selected 'european' from location timezone '%s'.", timezone_key)
         return "european"
-    log.info("AQI scale auto-selected 'us'; no location-specific scale was resolved.")
+    log.debug("AQI scale auto-selected 'us'; no location-specific scale was resolved.")
     return "us"
+
+
+def _system_timezone_values():
+    """Return the host IANA timezone when the report does not configure one."""
+    candidates = [os.environ.get("TZ")]
+    try:
+        candidates.append(getattr(datetime.datetime.now().astimezone().tzinfo, "key", None))
+    except Exception:
+        pass
+    try:
+        localtime_path = os.path.realpath("/etc/localtime")
+        marker = "/zoneinfo/"
+        if marker in localtime_path:
+            candidates.append(localtime_path.split(marker, 1)[1])
+    except OSError:
+        pass
+    return [str(value).strip() for value in candidates if value and str(value).strip()]
 
 
 def _aqi_forecast_provider_for_forecast_provider(forecast_provider):
     """Return the AQI provider used by a forecast provider, if any."""
     provider_key = _canonical_forecast_provider(forecast_provider)
-    if provider_key in ("nws", "open-meteo"):
+    if provider_key in ("nws", "open-meteo", "pirateweather"):
         return "open-meteo"
     if provider_key == "aeris":
         return "aeris"
@@ -1841,6 +1875,7 @@ def _nws_build_daily(forecast_payload, forecast_units):
                 bucket["windSpeed"] is None or wind_speed > bucket["windSpeed"]
             ):
                 bucket["windSpeed"] = wind_speed
+                bucket["windBearing"] = _nws_parse_wind_direction(p.get("windDirection"))
             if wind_gust is not None and (
                 bucket["windGust"] is None or wind_gust > bucket["windGust"]
             ):
@@ -1949,6 +1984,15 @@ def _station_observation_entries(station_observations):
     ]
 
 
+def _aqi_data_is_requested(extras_dict, station_observations):
+    """Return whether any configured homepage or kiosk element needs AQI data."""
+    return (
+        to_bool(extras_dict.get("aqi_enabled", "0"))
+        or to_bool(extras_dict.get("aqi_enabled_kiosk", "0"))
+        or any(obs == "aqi" for obs, _binding in station_observations)
+    )
+
+
 UNIT_SWITCH_GROUP_KINDS = {
     "group_temperature": "temp",
     "group_pressure": "press",
@@ -2012,7 +2056,7 @@ def _unit_switch_station_observation_meta(obs_name, value_helper, decimals=None)
     kind = _unit_switch_kind_for_observation(obs_name, value_helper)
     selector = _unit_switch_selector(obs_name)
     raw_value = _unit_switch_raw_from_value_helper(value_helper)
-    if selector is None or raw_value is None:
+    if selector is None:
         return None
     if obs_group == "group_time":
         return {
@@ -2231,11 +2275,15 @@ def _meteoalarm_build_alerts(feed_xml, geocode_filters=None, area_filters=None):
     geocode_filters = set(value.upper() for value in (geocode_filters or []))
     area_filters = [value.lower() for value in (area_filters or [])]
 
+    now = time.time()
     output = []
     for entry in entries:
         if not _meteoalarm_entry_matches(entry, geocode_filters, area_filters):
             continue
-        output.append(_meteoalarm_entry_to_alert(entry))
+        alert = _meteoalarm_entry_to_alert(entry)
+        if alert["expires"] is not None and alert["expires"] <= now:
+            continue
+        output.append(alert)
     return output
 
 
@@ -2299,6 +2347,7 @@ def _nws_transform_to_belch(
     observation_payload,
     alerts_payload,
     forecast_units,
+    location_timezone="",
 ):
     """Map NWS responses to the compact structure this skin uses."""
     hourly_all = _nws_build_hourly(hourly_payload, forecast_units)
@@ -2319,6 +2368,7 @@ def _nws_transform_to_belch(
         "daily": _nws_build_daily(forecast_payload, forecast_units),
         "alerts": _nws_build_alerts(alerts_payload),
         "provider": "nws",
+        "location_timezone": location_timezone or "",
         "units": forecast_units,
         "schema": "belchertown.forecast.v1",
         "generated_at": int(time.time()),
@@ -2355,6 +2405,48 @@ def _openmeteo_weather_to_icon_summary(code, is_daytime=True):
         return ("Thunderstorm", "thunderstorm")
 
     return ("Unknown", "unknown")
+
+
+def _localize_openmeteo_summaries(payload, label_dict):
+    """Localize normalized Open-Meteo rows in place; return whether any changed."""
+    if not isinstance(payload, dict) or payload.get("provider") != "open-meteo":
+        return False
+
+    # WMO codes mapped to the existing localized condition/intensity labels.
+    coded_weather = {
+        0: "::CL", 1: "::FW", 2: "::SC", 3: "::OV",
+        45: "::F", 48: "::ZF",
+        51: ":L:L", 53: "::L", 55: ":H:L",
+        56: ":L:ZL", 57: ":H:ZL",
+        61: ":L:R", 63: "::R", 65: ":H:R",
+        66: ":L:ZR", 67: ":H:ZR",
+        71: ":L:S", 73: "::S", 75: ":H:S", 77: "::S",
+        80: ":L:RW", 81: "::RW", 82: ":VH:RW",
+        85: ":L:SW", 86: ":H:SW",
+        95: "::T", 96: "::T", 99: "::T",
+    }
+    summaries = {
+        code: _aeris_coded_weather(coded, label_dict)
+        for code, coded in coded_weather.items()
+    }
+    for code, intensity in ((96, "L"), (99, "H")):
+        summaries[code] += " / " + _aeris_coded_weather(
+            ":%s:A" % intensity, label_dict
+        )
+
+    changed = False
+    for key in ("current", "hourly", "threeHourly", "daily"):
+        rows = payload.get(key) or []
+        if isinstance(rows, dict):
+            rows = [rows]
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            summary = summaries.get(_safe_float(row.get("weatherCode")))
+            if summary and row.get("summary") != summary:
+                row["summary"] = summary
+                changed = True
+    return changed
 
 
 def _aqi_category_from_us_aqi(aqi_value):
@@ -2592,6 +2684,8 @@ def _local_aqi_payload(aqi_value, timestamp, method, pm25_value=None, aqi_scale=
 
 def _archive_latest_numeric(archive_manager, column_name):
     """Return the latest (timestamp, float value) for a hard-coded archive column."""
+    if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", str(column_name or "")):
+        return None
     try:
         row = archive_manager.getSql(
             f"SELECT dateTime, {column_name} FROM archive "
@@ -2607,6 +2701,62 @@ def _archive_latest_numeric(archive_manager, column_name):
         return timestamp, value
     except Exception:
         return None
+
+
+def _archive_column_names(archive_manager):
+    """Return archive columns without assuming a database backend."""
+    try:
+        return list(archive_manager.connection.columnsOf("archive"))
+    except Exception:
+        return []
+
+
+def _local_pm25_columns(archive_manager):
+    """Automatically discover PM2.5 archive columns."""
+    columns = _archive_column_names(archive_manager)
+    discovered = [
+        value for value in columns
+        if re.match(r"^pm2_5(?:_aqi)?(?:_[A-Za-z0-9]+)*$", value, re.IGNORECASE)
+    ]
+    return sorted(discovered, key=lambda value: (value != "pm2_5", value))
+
+
+def _fresh_archive_value(archive_manager, column_name, max_age):
+    latest = _archive_latest_numeric(archive_manager, column_name)
+    if latest is None:
+        return None
+    if max_age and int(time.time()) - latest[0] > max_age:
+        return None
+    return latest
+
+
+def _archive_latest_pm2_5_aqi_xtype(archive_manager):
+    """Latest (timestamp, pm2_5_aqi) via WeeWX's XType system (e.g. weewx-purple),
+    rather than a stored 'pm2_5_aqi' column. Extensions such as weewx-purple
+    compute pm2_5_aqi live from pm2_5 and deliberately never write it to the
+    archive table (averaging AQI across an archive interval is not
+    meaningful), so it must be asked for through weewx.xtypes.get_scalar()
+    instead of a plain SELECT."""
+    try:
+        row = archive_manager.getSql(
+            "SELECT dateTime, usUnits, pm2_5 FROM archive "
+            "WHERE pm2_5 IS NOT NULL ORDER BY dateTime DESC LIMIT 1"
+        )
+    except Exception:
+        return None
+    if not row:
+        return None
+    ts, us_units, pm25 = row
+    record = {"usUnits": us_units, "pm2_5": pm25}
+    try:
+        aqi_vt = weewx.xtypes.get_scalar("pm2_5_aqi", record, archive_manager)
+    except (weewx.CannotCalculate, weewx.UnknownType):
+        return None
+    timestamp = _safe_epoch(ts)
+    value = _safe_float(aqi_vt[0])
+    if timestamp is None or value is None:
+        return None
+    return timestamp, value
 
 
 def _pm25_nowcast_from_hourly(hourly_offsets):
@@ -2629,9 +2779,11 @@ def _pm25_nowcast_from_hourly(hourly_offsets):
     return numerator / denominator
 
 
-def _archive_pm25_nowcast_payload(archive_manager, aqi_scale="us"):
+def _archive_pm25_nowcast_payload(
+    archive_manager, aqi_scale="us", pm25_column="pm2_5", max_age=7200
+):
     """Build local AQI from archive PM2.5 using the configured AQI scale."""
-    latest = _archive_latest_numeric(archive_manager, "pm2_5")
+    latest = _fresh_archive_value(archive_manager, pm25_column, max_age)
     if latest is None:
         return None
 
@@ -2640,8 +2792,8 @@ def _archive_pm25_nowcast_payload(archive_manager, aqi_scale="us"):
     try:
         rows = list(
             archive_manager.genSql(
-                "SELECT dateTime, pm2_5 FROM archive "
-                "WHERE dateTime >= ? AND dateTime <= ? AND pm2_5 IS NOT NULL "
+                f"SELECT dateTime, {pm25_column} FROM archive "
+                f"WHERE dateTime >= ? AND dateTime <= ? AND {pm25_column} IS NOT NULL "
                 "ORDER BY dateTime DESC",
                 (start_ts, latest_ts),
             )
@@ -2681,6 +2833,33 @@ def _archive_pm25_nowcast_payload(archive_manager, aqi_scale="us"):
         aqi_value = _european_aqi_from_concentration("pm2.5", latest_pm25)
         method = "pm2_5_european"
         pm25_value = latest_pm25
+    elif aqi_scale == "uk":
+        aqi_value = _uk_daqi_from_pollutants(
+            [{"type": "pm2.5", "valueUGM3": latest_pm25}]
+        )
+        method = "pm2_5_uk"
+        pm25_value = latest_pm25
+    elif aqi_scale == "canada":
+        suffix = pm25_column[len("pm2_5"):]
+        pollutants = [{"type": "pm2.5", "valueUGM3": latest_pm25}]
+        for pollutant_type, base_names in (
+            ("o3", ("o3", "ozone")),
+            ("no2", ("no2", "nitrogen_dioxide")),
+        ):
+            latest_pollutant = None
+            for base_name in base_names:
+                latest_pollutant = _fresh_archive_value(
+                    archive_manager, base_name + suffix, max_age
+                )
+                if latest_pollutant is not None:
+                    break
+            if latest_pollutant is not None:
+                pollutants.append(
+                    {"type": pollutant_type, "valueUGM3": latest_pollutant[1]}
+                )
+        aqi_value = _canadian_aqhi_from_pollutants(pollutants)
+        method = "local_pollutants_canada"
+        pm25_value = latest_pm25
     elif nowcast_pm25 is not None:
         aqi_value = _us_aqi_from_pm25(nowcast_pm25)
         method = "pm2_5_nowcast"
@@ -2701,13 +2880,21 @@ def _archive_pm25_nowcast_payload(archive_manager, aqi_scale="us"):
     )
 
 
-def _archive_local_aqi_payload(archive_manager, aqi_scale="us"):
-    """Return archive pm2_5_aqi first, then PM2.5 NowCast/estimate."""
+def _archive_local_aqi_payload(
+    archive_manager, aqi_scale="us", max_age=7200
+):
+    """Return the freshest usable AQI/PM2.5 payload from local sensor data.
+
+    An XType-computed pm2_5_aqi (e.g. from weewx-purple) is tried first:
+    such extensions never store pm2_5_aqi in the archive, so column
+    discovery cannot find it. Otherwise fall back to archive columns."""
     if aqi_scale == "us":
-        latest_aqi = _archive_latest_numeric(archive_manager, "pm2_5_aqi")
-        if latest_aqi is not None:
+        latest_aqi = _archive_latest_pm2_5_aqi_xtype(archive_manager)
+        if latest_aqi is not None and not (
+            max_age and int(time.time()) - latest_aqi[0] > max_age
+        ):
             timestamp, aqi_value = latest_aqi
-            latest_pm25 = _archive_latest_numeric(archive_manager, "pm2_5")
+            latest_pm25 = _fresh_archive_value(archive_manager, "pm2_5", max_age)
             payload = _local_aqi_payload(
                 aqi_value,
                 timestamp,
@@ -2717,8 +2904,40 @@ def _archive_local_aqi_payload(archive_manager, aqi_scale="us"):
             )
             if payload is not None:
                 return payload
-
-    return _archive_pm25_nowcast_payload(archive_manager, aqi_scale=aqi_scale)
+    columns = _local_pm25_columns(archive_manager)
+    if not columns:
+        columns = ["pm2_5_aqi", "pm2_5"]
+    candidates = []
+    for column in columns:
+        is_aqi = "_aqi" in column.lower()
+        if is_aqi and aqi_scale != "us":
+            continue
+        latest = _fresh_archive_value(archive_manager, column, max_age)
+        if latest is not None:
+            candidates.append((latest[0], column, latest, is_aqi))
+    for _, column, latest, is_aqi in sorted(candidates, reverse=True):
+        if is_aqi:
+            timestamp, aqi_value = latest
+            pm25_column = column.lower().replace("_aqi", "")
+            latest_pm25 = _fresh_archive_value(archive_manager, pm25_column, max_age)
+            payload = _local_aqi_payload(
+                aqi_value,
+                timestamp,
+                column,
+                pm25_value=latest_pm25[1] if latest_pm25 is not None else None,
+                aqi_scale=aqi_scale,
+            )
+            if payload is not None:
+                return payload
+        else:
+            payload = _archive_pm25_nowcast_payload(
+                archive_manager, aqi_scale=aqi_scale,
+                pm25_column=column, max_age=max_age,
+            )
+            if payload is not None:
+                payload["method"] = payload["method"].replace("pm2_5", column, 1)
+                return payload
+    return None
 
 
 def _openmeteo_air_quality_to_aeris_payload(payload, aqi_scale="us"):
@@ -2785,6 +3004,19 @@ def _fetch_openmeteo_aqi_payload(latitude, longitude, aqi_scale="us"):
     )
     aqi_raw = _http_get_json(aqi_url, headers=HTTP_HEADERS["OPEN_METEO"])
     return _openmeteo_air_quality_to_aeris_payload(aqi_raw, aqi_scale=aqi_scale)
+
+
+def _xweather_aqi_place(latitude, longitude, forecast_place):
+    """Return the Xweather place to use for the airquality endpoint.
+
+    The airquality endpoint accepts coordinates, place names and postal codes,
+    but returns warn_no_data for PWS station IDs (PWS_<id>). Those, and an
+    empty forecast_place, fall back to the [Station] coordinates.
+    """
+    place = str(forecast_place or "").strip()
+    if not place or place.upper().startswith("PWS_"):
+        return f"{latitude},{longitude}"
+    return place
 
 
 def _fetch_xweather_aqi_payload(
@@ -3148,6 +3380,7 @@ def _openmeteo_transform_to_belch(payload, forecast_units):
         "daily": daily,
         "alerts": [],
         "provider": "open-meteo",
+        "location_timezone": payload.get("timezone") or "",
         "units": forecast_units,
         "schema": "belchertown.forecast.v1",
         "generated_at": generated_at,
@@ -3868,6 +4101,18 @@ def _aeris_transform_to_belch(aeris_payload, forecast_units, label_dict, icon_ma
     if not hourly or not three_hourly or not daily:
         raise ValueError("Xweather forecast response contained no current forecast periods")
 
+    location_timezone = ""
+    try:
+        first_endpoint = aeris_payload.get("forecast_24hr", [])[0]
+        first_response = (first_endpoint.get("response") or [])[0]
+        location_timezone = (
+            (first_response.get("profile") or {}).get("tz")
+            or (first_response.get("place") or {}).get("tz")
+            or ""
+        )
+    except (AttributeError, IndexError, TypeError):
+        pass
+
     return {
         "current": [],
         "hourly": hourly,
@@ -3876,6 +4121,7 @@ def _aeris_transform_to_belch(aeris_payload, forecast_units, label_dict, icon_ma
         "alerts": _aeris_alerts_to_common(aeris_payload, label_dict),
         "aqi": aeris_payload.get("aqi", []),
         "provider": "aeris",
+        "location_timezone": location_timezone,
         "units": forecast_units,
         "schema": "belchertown.forecast.v1",
         "generated_at": _safe_epoch(aeris_payload.get("timestamp")) or int(time.time()),
@@ -5721,7 +5967,6 @@ class getData(SearchList):
         belchertown_locale = extras_dict["belchertown_locale"]
         if belchertown_locale == "auto":
             try:
-                locale.setlocale(locale.LC_ALL, "")
                 system_locale, locale_encoding = locale.getlocale()
             except Exception:
                 system_locale, locale_encoding = None, None
@@ -6610,21 +6855,37 @@ class getData(SearchList):
 
         # Forecast enabled default should be on when missing.
         forecast_enabled = str(extras_dict.get("forecast_enabled", "1")).strip()
-        aqi_enabled = to_bool(extras_dict.get("aqi_enabled", "0"))
+        station_observations = _station_observation_entries(
+            extras_dict["station_observations"]
+        )
+        aqi_data_enabled = _aqi_data_is_requested(
+            extras_dict, station_observations
+        )
         aqi_source = _normalize_aqi_source(extras_dict.get("aqi_source", "auto"))
-        aqi_scale = _normalize_aqi_scale(extras_dict.get("aqi_scale", "us"))
-        if aqi_scale == "auto":
+        aqi_local_max_age = to_int(extras_dict.get("aqi_local_max_age", 7200))
+        if aqi_local_max_age is None or aqi_local_max_age < 0:
+            log.warning("Invalid aqi_local_max_age; falling back to 7200 seconds.")
+            aqi_local_max_age = 7200
+        configured_aqi_scale = _normalize_aqi_scale(
+            extras_dict.get("aqi_scale", "auto")
+        )
+        aqi_scale_is_auto = configured_aqi_scale == "auto"
+        aqi_scale = configured_aqi_scale
+        if aqi_scale_is_auto:
             aqi_scale = _auto_aqi_scale(moment_js_tz, extras_dict)
         else:
             log.info("AQI scale configured as '%s'.", aqi_scale)
         extras_dict["aqi_source"] = aqi_source
-        extras_dict["aqi_scale"] = aqi_scale
         local_aqi_enabled = (
-            aqi_enabled
+            aqi_data_enabled
             and aqi_source in ("auto", "local")
-            and aqi_scale in ("us", "european")
+            and aqi_scale in VALID_AQI_SCALES
+            and aqi_scale != "auto"
         )
-        forecast_aqi_enabled = aqi_enabled and aqi_source in ("auto", "forecast")
+        forecast_aqi_enabled = aqi_data_enabled and aqi_source in (
+            "auto",
+            "forecast",
+        )
 
         # Ensure AQI variables are always defined to avoid NameError when forecast is disabled or fails
         # aqi and aqi_category are global so they can be used by Highcharts
@@ -6634,7 +6895,9 @@ class getData(SearchList):
         aqi_location = ""
         aqi_time = ""
         local_aqi_payload = (
-            _archive_local_aqi_payload(manager, aqi_scale=aqi_scale)
+            _archive_local_aqi_payload(
+                manager, aqi_scale=aqi_scale, max_age=aqi_local_max_age,
+            )
             if local_aqi_enabled
             else None
         )
@@ -6645,6 +6908,78 @@ class getData(SearchList):
                 aqi_location,
                 aqi_time,
             ) = _extract_aqi_globals_from_payload(local_aqi_payload, label_dict)
+
+        # AQI is independently useful when the forecast display is disabled.
+        # Keep a small standalone cache so this does not trigger a download on
+        # every Cheetah search-list invocation.
+        if (
+            aqi_data_enabled
+            and local_aqi_payload is None
+            and forecast_aqi_enabled
+            and forecast_enabled != "1"
+        ):
+            standalone_aqi_file = os.path.join(html_root, "json", "aqi.json")
+            standalone_aqi_payload = None
+            try:
+                stale_seconds = int(extras_dict.get("forecast_stale", 3600))
+                if (
+                    os.path.isfile(standalone_aqi_file)
+                    and time.time() - os.path.getmtime(standalone_aqi_file) <= stale_seconds
+                ):
+                    with open(standalone_aqi_file, "r", encoding="utf-8") as fh:
+                        cached_payload = json.load(fh)
+                    expected_provider = _aqi_forecast_provider_for_forecast_provider(
+                        forecast_provider
+                    )
+                    if (
+                        _canonical_forecast_provider(cached_payload.get("provider"))
+                        == _canonical_forecast_provider(expected_provider)
+                        and cached_payload.get("scale", "us") == aqi_scale
+                    ):
+                        standalone_aqi_payload = cached_payload
+            except (OSError, ValueError, AttributeError):
+                standalone_aqi_payload = None
+
+            if standalone_aqi_payload is None:
+                try:
+                    standalone_provider = _aqi_forecast_provider_for_forecast_provider(
+                        forecast_provider
+                    )
+                    if standalone_provider == "open-meteo":
+                        standalone_lat, standalone_lon = _resolve_forecast_lat_lon(
+                            config_dict["Station"].get("latitude"),
+                            config_dict["Station"].get("longitude"),
+                            extras_dict.get("forecast_place", ""),
+                        )
+                        if standalone_lat is not None and standalone_lon is not None:
+                            standalone_aqi_payload = _fetch_openmeteo_aqi_payload(
+                                standalone_lat, standalone_lon, aqi_scale=aqi_scale
+                            )
+                    elif standalone_provider == "aeris":
+                        standalone_aqi_payload = _fetch_xweather_aqi_payload(
+                            _xweather_aqi_place(
+                                config_dict["Station"].get("latitude"),
+                                config_dict["Station"].get("longitude"),
+                                extras_dict.get("forecast_place", ""),
+                            ),
+                            extras_dict.get("forecast_api_id", ""),
+                            extras_dict.get("forecast_api_secret", ""),
+                            aqi_scale=aqi_scale,
+                        )
+                    if standalone_aqi_payload is not None:
+                        _write_json_file(standalone_aqi_file, standalone_aqi_payload)
+                except Exception as e:
+                    log.warning("Standalone AQI update failed. Reason: %s", e)
+
+            if standalone_aqi_payload is not None:
+                (
+                    aqi,
+                    aqi_category,
+                    aqi_location,
+                    aqi_time,
+                ) = _extract_aqi_globals_from_payload(
+                    standalone_aqi_payload, label_dict
+                )
 
         # ----------------------------
         # Pirate Weather
@@ -6672,6 +7007,30 @@ class getData(SearchList):
                     log.error(
                         f"Unable to create forecast json directory {forecast_json_dir}: {e}"
                     )
+
+                if aqi_scale_is_auto and os.path.isfile(forecast_file):
+                    try:
+                        with open(forecast_file, "r", encoding="utf-8") as fh:
+                            cached_forecast = json.load(fh)
+                        cached_timezone = cached_forecast.get("location_timezone")
+                    except (OSError, ValueError, AttributeError):
+                        cached_timezone = ""
+                    if cached_timezone:
+                        aqi_scale = _auto_aqi_scale(cached_timezone, extras_dict)
+                        local_aqi_enabled = (
+                            aqi_data_enabled
+                            and aqi_source in ("auto", "local")
+                            and aqi_scale in VALID_AQI_SCALES
+                            and aqi_scale != "auto"
+                        )
+                        local_aqi_payload = (
+                            _archive_local_aqi_payload(
+                                manager, aqi_scale=aqi_scale,
+                                max_age=aqi_local_max_age,
+                            )
+                            if local_aqi_enabled
+                            else None
+                        )
 
                 forecast_api_id = extras_dict.get("forecast_api_id", "")
                 forecast_api_secret = extras_dict.get("forecast_api_secret", "")
@@ -6791,7 +7150,7 @@ class getData(SearchList):
 
                     try:
                         aqi_payload = _fetch_xweather_aqi_payload(
-                            forecast_place,
+                            _xweather_aqi_place(latitude, longitude, forecast_place),
                             forecast_api_id,
                             forecast_api_secret,
                             aqi_scale=aqi_scale,
@@ -6813,14 +7172,17 @@ class getData(SearchList):
                 def _refresh_local_aqi_payload():
                     nonlocal local_aqi_payload
                     local_aqi_payload = (
-                        _archive_local_aqi_payload(manager, aqi_scale=aqi_scale)
+                        _archive_local_aqi_payload(
+                            manager, aqi_scale=aqi_scale,
+                            max_age=aqi_local_max_age,
+                        )
                         if local_aqi_enabled
                         else None
                     )
                     return local_aqi_payload
 
                 def _refresh_aqi_payload(force=False):
-                    if not aqi_enabled:
+                    if not aqi_data_enabled:
                         return None
 
                     if local_aqi_enabled:
@@ -7110,6 +7472,7 @@ class getData(SearchList):
                                     observation_payload=observation_data,
                                     alerts_payload=alerts_data,
                                     forecast_units=forecast_units,
+                                    location_timezone=points_props.get("timeZone", ""),
                                 )
                                 _write_normalized_forecast_file(
                                     forecast_file, normalized
@@ -7234,9 +7597,20 @@ class getData(SearchList):
                                 om_raw = _http_get_json(
                                     om_url, headers=HTTP_HEADERS["OPEN_METEO"]
                                 )
+                                if aqi_scale_is_auto:
+                                    aqi_scale = _auto_aqi_scale(
+                                        om_raw.get("timezone"), extras_dict
+                                    )
+                                    local_aqi_enabled = (
+                                        aqi_data_enabled
+                                        and aqi_source in ("auto", "local")
+                                        and aqi_scale in VALID_AQI_SCALES
+                                        and aqi_scale != "auto"
+                                    )
                                 normalized = _openmeteo_transform_to_belch(
                                     om_raw, forecast_units
                                 )
+                                _localize_openmeteo_summaries(normalized, label_dict)
                                 (
                                     normalized["alerts"],
                                     alert_provider,
@@ -7288,6 +7662,13 @@ class getData(SearchList):
 
                     if not openmeteo_forecast_failed:
                         try:
+                            # Apply language/label changes to both caches without
+                            # changing their data timestamps or fetching again.
+                            for cache_file in (forecast_file, current_conditions_file):
+                                with open(cache_file, "r", encoding="utf-8") as rf:
+                                    cached = json.load(rf)
+                                if _localize_openmeteo_summaries(cached, label_dict):
+                                    _write_json_file(cache_file, cached)
                             (
                                 current_obs_icon,
                                 current_obs_summary,
@@ -7766,7 +8147,13 @@ class getData(SearchList):
             if extras_dict["earthquake_server"] == "USGS":
                 earthquake_url = f"http://earthquake.usgs.gov/fdsnws/event/1/query?limit=1&lat={latitude}&lon={longitude}&maxradiuskm={earthquake_maxradiuskm}&format=geojson&nodata=204&minmagnitude={earthquake_minmag}"
             elif extras_dict["earthquake_server"] == "GeoNet":
-                earthquake_url = f"https://api.geonet.org.nz/fdsnws/event/1/query?latitude={latitude}&longitude={longitude}&maxradiuskm={earthquake_maxradiuskm}&minmagnitude={earthquake_minmag}&format=geojson&limit=1&orderby=time"
+                # GeoNet's FDSN event service cannot answer this query. It has
+                # no "limit" parameter and speaks QuakeML XML rather than
+                # GeoJSON, so an unbounded radius search returns HTTP 413 once
+                # it matches more than 10,000 events. Use GeoNet's own quake
+                # API instead, which returns recent events as GeoJSON, newest
+                # first. Radius and magnitude are filtered below.
+                earthquake_url = "https://api.geonet.org.nz/quake?MMI=-1"
             elif extras_dict["earthquake_server"] == "EMSC":
                 # EMSC supports a native circle query; convert km radius to degrees (1 deg ≈ 111.1 km)
                 maxradius_deg = float(earthquake_maxradiuskm) / 111.1
@@ -7887,28 +8274,92 @@ class getData(SearchList):
                     eqplace = eqdata["features"][0]["properties"]["flynn_region"].title()
                     eqmag = format(eqdata["features"][0]["properties"]["mag"], ".1f")
                 elif extras_dict["earthquake_server"] == "GeoNet":
-                    eqtime = eqdata["features"][0]["properties"]["time"] / 1000
+                    # The quake API returns every recent New Zealand event, so
+                    # apply the configured radius and minimum magnitude here.
+                    # Features arrive newest first, so the first match is the
+                    # most recent one.
+                    # An optional northern boundary, so the card can be
+                    # held to one part of the country. Latitudes here are
+                    # negative, so a feature north of the limit compares
+                    # greater than it.
+                    eq_max_latitude = str(
+                        extras_dict.get("earthquake_max_latitude", "")
+                    ).strip()
+                    eq_max_latitude = (
+                        float(eq_max_latitude) if eq_max_latitude else None
+                    )
+                    eq_matches = []
+                    for eq_feature in eqdata.get("features", []):
+                        eq_props = eq_feature.get("properties", {})
+                        if eq_props.get("quality") == "deleted":
+                            continue
+                        eq_coords = eq_feature.get("geometry", {}).get(
+                            "coordinates", []
+                        )
+                        if len(eq_coords) < 2 or eq_props.get("magnitude") is None:
+                            continue
+                        if float(eq_props["magnitude"]) < float(earthquake_minmag):
+                            continue
+                        if (
+                            eq_max_latitude is not None
+                            and float(eq_coords[1]) > eq_max_latitude
+                        ):
+                            continue
+                        eq_km = self.get_gps_distance(
+                            (float(latitude), float(longitude)),
+                            (float(eq_coords[1]), float(eq_coords[0])),
+                            "km",
+                        )[0]
+                        if eq_km <= float(earthquake_maxradiuskm):
+                            eq_matches.append(eq_feature)
+                    if not eq_matches:
+                        log.info(
+                            "New Belchertown: no GeoNet earthquake of magnitude "
+                            f"{earthquake_minmag} or greater within "
+                            f"{earthquake_maxradiuskm} km"
+                            + (
+                                f" south of latitude {eq_max_latitude}."
+                                if eq_max_latitude is not None
+                                else "."
+                            )
+                        )
+                        raise ValueError("No matching GeoNet earthquake")
+                    # Keep only the winner so the shared code below, which
+                    # reads features[0], picks up the same event.
+                    eqdata["features"] = eq_matches[:1]
+                    eq_props = eqdata["features"][0]["properties"]
+                    try:
+                        eqtime = datetime.datetime.strptime(
+                            eq_props["time"], "%Y-%m-%dT%H:%M:%S.%fZ"
+                        )
+                    except ValueError:
+                        eqtime = datetime.datetime.strptime(
+                            eq_props["time"], "%Y-%m-%dT%H:%M:%SZ"
+                        )
+                    eqtime = int(
+                        (eqtime - datetime.datetime(1970, 1, 1)).total_seconds()
+                    )
                     equrl = (
                         "https://www.geonet.org.nz/earthquake/"
-                        + eqdata["features"][0]["id"].split("/")[-1]
+                        + eq_props["publicID"]
                     )
-                    if distance_unit == "km":
-                        eqplace = eqdata["features"][0]["properties"]["place"]
-                    else:  # assume miles
+                    eqplace = eq_props["locality"]
+                    if distance_unit != "km":
                         try:
                             eqmatched = match(
                                 r"(?P<distance>[0-9]*\.?[0-9]+) km(?P<rest>.*)$",
-                                eqdata["features"][0]["properties"]["place"],
+                                eq_props["locality"],
                             )
-                            eqdist_km = eqmatched.group("distance")
-                            eqdist_miles = round(float(eqdist_km) / 1.609, 1)
+                            eqdist_miles = round(
+                                float(eqmatched.group("distance")) / 1.609, 1
+                            )
                             eqplace = (
                                 str(eqdist_miles) + " miles" + eqmatched.group("rest")
                             )
                         except Exception:
-                            eqplace = eqdata["features"][0]["properties"]["place"]
+                            eqplace = eq_props["locality"]
                     eqmag = locale.format_string(
-                        "%g", float(eqdata["features"][0]["properties"]["mag"])
+                        "%g", round(float(eq_props["magnitude"]), 1)
                     )
                 eqlat = str(
                     round(eqdata["features"][0]["geometry"]["coordinates"][1], 4)
@@ -7958,9 +8409,6 @@ class getData(SearchList):
         station_obs_source_json = OrderedDict()
         station_obs_unit_json = OrderedDict()
         station_obs_parts = []
-        station_observations = _station_observation_entries(
-            extras_dict["station_observations"]
-        )
         default_current_stamp = manager.lastGoodStamp()
         default_current_record = manager.getRecord(default_current_stamp)
         default_current = weewx.tags.CurrentObj(
@@ -8383,6 +8831,9 @@ class getData(SearchList):
             ]
         )
         highcharts_lang = _highcharts_lang_options(skin_dict)
+        records_week_time_format = self.generator.formatter.time_format_dict.get(
+            "week", weewx.units.DEFAULT_TIME_FORMAT
+        )
 
         # Build the search list with the new values
         search_list_extension = {
@@ -8397,6 +8848,7 @@ class getData(SearchList):
             "moment_locale_js": moment_locale_js,
             "dayjs_locale_js": dayjs_locale_js,
             "locale_encoding": locale_encoding,
+            "records_week_time_format": records_week_time_format,
             "highcharts_decimal": highcharts_decimal,
             "highcharts_thousands": highcharts_thousands,
             "radar_html": radar_html,
@@ -8502,6 +8954,7 @@ class getData(SearchList):
             "social_html": social_html,
             "custom_css_exists": custom_css_exists,
             "aqi": aqi,
+            "aqi_scale": aqi_scale,
             "aqi_category": aqi_category,
             "aqi_location": aqi_location,
             "aqi_time": aqi_time,

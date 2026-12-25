@@ -270,60 +270,73 @@
             "max_formatted": "$day.outTemp.max.toString(addLabel=False, localize=False)",
             "max_raw": $json.dumps($day.outTemp.max.degree_C.raw),
             "maxtime": "$day.outTemp.maxtime",
+            "maxtime_raw": "$day.outTemp.maxtime.raw",
             "average": "$day.outTemp.avg",
             "avg_raw": $json.dumps($day.outTemp.avg.degree_C.raw),
             "min": "$day.outTemp.min",
             "min_formatted": "$day.outTemp.min.toString(addLabel=False, localize=False)",
             "min_raw": $json.dumps($day.outTemp.min.degree_C.raw),
-            "mintime": "$day.outTemp.mintime"
+            "mintime": "$day.outTemp.mintime",
+            "mintime_raw": "$day.outTemp.mintime.raw"
         },
         #if $records_has_app_temp
         "appTemp": {
             "max": "$day.appTemp.max",
             "max_raw": $json.dumps($day.appTemp.max.degree_C.raw),
             "maxtime": "$day.appTemp.maxtime",
+            "maxtime_raw": "$day.appTemp.maxtime.raw",
             "min": "$day.appTemp.min",
             "min_raw": $json.dumps($day.appTemp.min.degree_C.raw),
-            "mintime": "$day.appTemp.mintime"
+            "mintime": "$day.appTemp.mintime",
+            "mintime_raw": "$day.appTemp.mintime.raw"
         },
         #end if
         "heatindex": {
             "max": "$day.heatindex.max",
             "max_raw": $json.dumps($day.heatindex.max.degree_C.raw),
-            "maxtime": "$day.heatindex.maxtime"
+            "maxtime": "$day.heatindex.maxtime",
+            "maxtime_raw": "$day.heatindex.maxtime.raw"
         },
         "windchill": {
             "max": "$day.windchill.min",
             "max_raw": $json.dumps($day.windchill.min.degree_C.raw),
-            "maxtime": "$day.windchill.mintime"
+            "maxtime": "$day.windchill.mintime",
+            "maxtime_raw": "$day.windchill.mintime.raw"
         },
         "humidity": {
             "max": "$day.outHumidity.max",
             "maxtime": "$day.outHumidity.maxtime",
+            "maxtime_raw": "$day.outHumidity.maxtime.raw",
             "min": "$day.outHumidity.min",
-            "mintime": "$day.outHumidity.mintime"
+            "mintime": "$day.outHumidity.mintime",
+            "mintime_raw": "$day.outHumidity.mintime.raw"
         },
         "dewpoint": {
             "max": "$day.dewpoint.max",
             "max_raw": $json.dumps($day.dewpoint.max.degree_C.raw),
             "maxtime": "$day.dewpoint.maxtime",
+            "maxtime_raw": "$day.dewpoint.maxtime.raw",
             "min": "$day.dewpoint.min",
             "min_raw": $json.dumps($day.dewpoint.min.degree_C.raw),
-            "mintime": "$day.dewpoint.mintime"
+            "mintime": "$day.dewpoint.mintime",
+            "mintime_raw": "$day.dewpoint.mintime.raw"
         },
         "barometer": {
             "max": "$day.barometer.max",
             "max_raw": $json.dumps($day.barometer.max.hPa.raw),
             "maxtime": "$day.barometer.maxtime",
+            "maxtime_raw": "$day.barometer.maxtime.raw",
             "min": "$day.barometer.min",
             "min_raw": $json.dumps($day.barometer.min.hPa.raw),
-            "mintime": "$day.barometer.mintime"
+            "mintime": "$day.barometer.mintime",
+            "mintime_raw": "$day.barometer.mintime.raw"
         },
         "wind": {
             "max": "$day.wind.max",
             "max_formatted": "$day.wind.max.toString(addLabel=False, localize=False)",
             "max_raw": $json.dumps($day.wind.max.meter_per_second.raw),
             "maxtime": "$day.wind.maxtime",
+            "maxtime_raw": "$day.wind.maxtime.raw",
             "gustdir": "$day.wind.gustdir",
             "average": "$day.wind.avg",
             "avg_raw": $json.dumps($day.wind.avg.meter_per_second.raw),
@@ -351,6 +364,7 @@
         "uv": {
             "max": "$day.UV.max",
             "maxtime": "$day.UV.maxtime",
+            "maxtime_raw": "$day.UV.maxtime.raw",
             "average": "$day.UV.avg",
             "min": "$day.UV.min",
             "mintime": "$day.UV.mintime"
@@ -360,6 +374,7 @@
         "solar_radiation": {
             "max": "$day.radiation.max",
             "maxtime": "$day.radiation.maxtime",
+            "maxtime_raw": "$day.radiation.maxtime.raw",
             "average": "$day.radiation.avg",
             "min": "$day.radiation.min",
             "mintime": "$day.radiation.mintime"
@@ -378,77 +393,78 @@
             "maxsumtime": "$day.dateTime",
             "max": "$day.rainRate.max",
             "max_raw": $json.dumps($day.rainRate.max.mm_per_hour.raw),
-            "maxtime": "$day.rainRate.maxtime"
+            "maxtime": "$day.rainRate.maxtime",
+            "maxtime_raw": "$day.rainRate.maxtime.raw"
         }
     },
     "week": {
         "outTemp": {
             "max": "$span(time_delta=604800).outTemp.max",
             "max_raw": $json.dumps($span(time_delta=604800).outTemp.max.degree_C.raw),
-            "maxtime": "$span(time_delta=604800).outTemp.maxtime",
+            "maxtime": "$span(time_delta=604800).outTemp.maxtime.format($records_week_time_format)",
             "maxtime_raw": "$span(time_delta=604800).outTemp.maxtime.raw",
             "average": "$span(time_delta=604800).outTemp.avg",
             "avg_raw": $json.dumps($span(time_delta=604800).outTemp.avg.degree_C.raw),
             "min": "$span(time_delta=604800).outTemp.min",
             "min_raw": $json.dumps($span(time_delta=604800).outTemp.min.degree_C.raw),
-            "mintime": "$span(time_delta=604800).outTemp.mintime",
+            "mintime": "$span(time_delta=604800).outTemp.mintime.format($records_week_time_format)",
             "mintime_raw": "$span(time_delta=604800).outTemp.mintime.raw"
         },
         #if $records_has_app_temp
         "appTemp": {
             "max": "$span(time_delta=604800).appTemp.max",
             "max_raw": $json.dumps($span(time_delta=604800).appTemp.max.degree_C.raw),
-            "maxtime": "$span(time_delta=604800).appTemp.maxtime",
+            "maxtime": "$span(time_delta=604800).appTemp.maxtime.format($records_week_time_format)",
             "maxtime_raw": "$span(time_delta=604800).appTemp.maxtime.raw",
             "min": "$span(time_delta=604800).appTemp.min",
             "min_raw": $json.dumps($span(time_delta=604800).appTemp.min.degree_C.raw),
-            "mintime": "$span(time_delta=604800).appTemp.mintime",
+            "mintime": "$span(time_delta=604800).appTemp.mintime.format($records_week_time_format)",
             "mintime_raw": "$span(time_delta=604800).appTemp.mintime.raw"
         },
         #end if
         "heatindex": {
             "max": "$span(time_delta=604800).heatindex.max",
             "max_raw": $json.dumps($span(time_delta=604800).heatindex.max.degree_C.raw),
-            "maxtime": "$span(time_delta=604800).heatindex.maxtime",
+            "maxtime": "$span(time_delta=604800).heatindex.maxtime.format($records_week_time_format)",
             "maxtime_raw": "$span(time_delta=604800).heatindex.maxtime.raw"
         },
         "windchill": {
             "max": "$span(time_delta=604800).windchill.min",
             "max_raw": $json.dumps($span(time_delta=604800).windchill.min.degree_C.raw),
-            "maxtime": "$span(time_delta=604800).windchill.mintime",
+            "maxtime": "$span(time_delta=604800).windchill.mintime.format($records_week_time_format)",
             "maxtime_raw": "$span(time_delta=604800).windchill.mintime.raw"
         },
         "humidity": {
             "max": "$span(time_delta=604800).outHumidity.max",
-            "maxtime": "$span(time_delta=604800).outHumidity.maxtime",
+            "maxtime": "$span(time_delta=604800).outHumidity.maxtime.format($records_week_time_format)",
             "maxtime_raw": "$span(time_delta=604800).outHumidity.maxtime.raw",
             "min": "$span(time_delta=604800).outHumidity.min",
-            "mintime": "$span(time_delta=604800).outHumidity.mintime",
+            "mintime": "$span(time_delta=604800).outHumidity.mintime.format($records_week_time_format)",
             "mintime_raw": "$span(time_delta=604800).outHumidity.mintime.raw"
         },
         "dewpoint": {
             "max": "$span(time_delta=604800).dewpoint.max",
             "max_raw": $json.dumps($span(time_delta=604800).dewpoint.max.degree_C.raw),
-            "maxtime": "$span(time_delta=604800).dewpoint.maxtime",
+            "maxtime": "$span(time_delta=604800).dewpoint.maxtime.format($records_week_time_format)",
             "maxtime_raw": "$span(time_delta=604800).dewpoint.maxtime.raw",
             "min": "$span(time_delta=604800).dewpoint.min",
             "min_raw": $json.dumps($span(time_delta=604800).dewpoint.min.degree_C.raw),
-            "mintime": "$span(time_delta=604800).dewpoint.mintime",
+            "mintime": "$span(time_delta=604800).dewpoint.mintime.format($records_week_time_format)",
             "mintime_raw": "$span(time_delta=604800).dewpoint.mintime.raw"
         },
         "barometer": {
             "max": "$span(time_delta=604800).barometer.max",
             "max_raw": $json.dumps($span(time_delta=604800).barometer.max.hPa.raw),
-            "maxtime": "$span(time_delta=604800).barometer.maxtime",
+            "maxtime": "$span(time_delta=604800).barometer.maxtime.format($records_week_time_format)",
             "maxtime_raw": "$span(time_delta=604800).barometer.maxtime.raw",
             "min": "$span(time_delta=604800).barometer.min",
             "min_raw": $json.dumps($span(time_delta=604800).barometer.min.hPa.raw),
-            "mintime": "$span(time_delta=604800).barometer.mintime",
+            "mintime": "$span(time_delta=604800).barometer.mintime.format($records_week_time_format)",
             "mintime_raw": "$span(time_delta=604800).barometer.mintime.raw"
         },
         "wind": {
             "max": "$span(time_delta=604800).wind.max",
-            "maxtime": "$span(time_delta=604800).wind.maxtime",
+            "maxtime": "$span(time_delta=604800).wind.maxtime.format($records_week_time_format)",
             "maxtime_raw": "$span(time_delta=604800).wind.maxtime.raw",
             "gustdir": "$span(time_delta=604800).wind.gustdir",
             "max_raw": $json.dumps($span(time_delta=604800).wind.max.meter_per_second.raw),
@@ -476,7 +492,7 @@
         #if $records_has_uv
         "uv": {
             "max": "$span(time_delta=604800).UV.max",
-            "maxtime": "$span(time_delta=604800).UV.maxtime",
+            "maxtime": "$span(time_delta=604800).UV.maxtime.format($records_week_time_format)",
             "maxtime_raw": "$span(time_delta=604800).UV.maxtime.raw",
             "average": "$span(time_delta=604800).UV.avg",
             "min": "$span(time_delta=604800).UV.min",
@@ -486,7 +502,7 @@
         #if $records_has_radiation
         "solar_radiation": {
             "max": "$span(time_delta=604800).radiation.max",
-            "maxtime": "$span(time_delta=604800).radiation.maxtime",
+            "maxtime": "$span(time_delta=604800).radiation.maxtime.format($records_week_time_format)",
             "maxtime_raw": "$span(time_delta=604800).radiation.maxtime.raw",
             "average": "$span(time_delta=604800).radiation.avg",
             "min": "$span(time_delta=604800).radiation.min",
@@ -507,7 +523,7 @@
             "maxsumtime_raw": "$week_rainiest_day[0]",
             "max": "$span(time_delta=604800).rainRate.max",
             "max_raw": $json.dumps($span(time_delta=604800).rainRate.max.mm_per_hour.raw),
-            "maxtime": "$span(time_delta=604800).rainRate.maxtime",
+            "maxtime": "$span(time_delta=604800).rainRate.maxtime.format($records_week_time_format)",
             "maxtime_raw": "$span(time_delta=604800).rainRate.maxtime.raw"
         }
     },
@@ -1016,7 +1032,7 @@
             "current_x": #if $diagram_current_x_attr != ""##echo $diagram_current_x_attr##else#null#end if#
         },
         #if $almanac.hasExtras
-        "almanac_extras_modal_html": "<div id='celestial_widget' class='widget'> <div class='widget_contents'> <div id='celestial_details'> <div class='celestial_source_note'><small>$obs.label.data_source: WeeWX <code>$almanac</code> $obs.label.almanac_data_source_suffix</small></div> <div class='celestial_body'> <table class='celestial'> <tr><th>&#9728; $obs.label.sun</th><th></th></tr> <tr> <td class='label'>$obs.label.start_civil_twilight</td> <td class='data'>$almanac(horizon=-6).sun(use_center=1).rise</td> </tr> <tr> <td class='label'>$obs.label.rise</td> <td class='data'>$almanac.sun.rise.format(None_string=$sun_None)</td> </tr> <tr> <td class='label'>$obs.label.transit</td> <td class='data'>$almanac.sun.transit</td> </tr> <tr> <td class='label'>$obs.label.set</td> <td class='data'>$almanac.sun.set.format(None_string=$sun_None)</td> </tr> <tr> <td class='label'>$obs.label.end_civil_twilight</td> <td class='data'>$almanac(horizon=-6).sun(use_center=1).set</td> </tr> <tr> <td class='label'>$obs.label.azimuth</td> <td class='data'>$sun_azimuth</td> </tr> <tr> <td class='label'>$obs.label.altitude</td> <td class='data'>$sun_altitude</td> </tr> <tr> <td class='label'>$obs.label.right_ascension</td> <td class='data'>$sun_ra</td> </tr> <tr> <td class='label'>$obs.label.declination</td> <td class='data'>$sun_dec</td> </tr>#slurp
+        "almanac_extras_modal_html": "<div id='celestial_widget' class='widget'> <div class='widget_contents'> <div id='celestial_details'> <div class='celestial_source_note'><small>$obs.label.data_source: WeeWX <code>\$almanac</code> $obs.label.almanac_data_source_suffix</small></div> <div class='celestial_body'> <table class='celestial'> <tr><th>&#9728; $obs.label.sun</th><th></th></tr> <tr> <td class='label'>$obs.label.start_civil_twilight</td> <td class='data'>$almanac(horizon=-6).sun(use_center=1).rise</td> </tr> <tr> <td class='label'>$obs.label.rise</td> <td class='data'>$almanac.sun.rise.format(None_string=$sun_None)</td> </tr> <tr> <td class='label'>$obs.label.transit</td> <td class='data'>$almanac.sun.transit</td> </tr> <tr> <td class='label'>$obs.label.set</td> <td class='data'>$almanac.sun.set.format(None_string=$sun_None)</td> </tr> <tr> <td class='label'>$obs.label.end_civil_twilight</td> <td class='data'>$almanac(horizon=-6).sun(use_center=1).set</td> </tr> <tr> <td class='label'>$obs.label.azimuth</td> <td class='data'>$sun_azimuth</td> </tr> <tr> <td class='label'>$obs.label.altitude</td> <td class='data'>$sun_altitude</td> </tr> <tr> <td class='label'>$obs.label.right_ascension</td> <td class='data'>$sun_ra</td> </tr> <tr> <td class='label'>$obs.label.declination</td> <td class='data'>$sun_dec</td> </tr>#slurp
         #if $almanac.next_equinox.raw < $almanac.next_solstice.raw
         ## The equinox is before the solstice. Display them in order.
         <tr><td class='label'>$obs.label.equinox</td><td class='data'>$almanac.next_equinox</td></tr><tr><td class='label'>$obs.label.solstice</td><td class='data'>$almanac.next_solstice</td></tr>#slurp
