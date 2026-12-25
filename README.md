@@ -2,7 +2,7 @@
 
 ### See the skin in action live [here!](https://www.uajqq.com/new-belchertown)
 
-This skin is a fork of [Pat O'Brien](https://github.com/poblabs)'s excellent Belchertown skin for the [WeeWX weather software](http://weewx.com) and is modeled after [BelchertownWeather.com](https://belchertownweather.com). 
+This skin is a fork of [Pat O'Brien excellent Belchertown skin](https://github.com/poblabs/weewx-belchertown) for the [WeeWX weather software](http://weewx.com) and is modeled after [BelchertownWeather.com](https://belchertownweather.com). The original Belchertown is under active development again, so this repo will remain only loosely maintained in case users want a slightly different UI.
 
 <table>
   <tr>

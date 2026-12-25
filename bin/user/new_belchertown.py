@@ -55,7 +55,7 @@ if weewx.__version__ < "5":
 
 log = logging.getLogger(__name__)
 
-VERSION = "2.1.1"
+VERSION = "2.2"
 
 # Print version in syslog for easier troubleshooting
 log.info("version %s", VERSION)
